@@ -306,7 +306,19 @@ button.secondary:disabled:hover { background: transparent; }
 .art-card .types { display: flex; flex-wrap: wrap; gap: 6px; }
 .art-card .comment { font-size: .85rem; color: var(--muted); margin: 0; }
 .art-card .downloads { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
-.art-card .downloads .btn { font-size: .8rem; padding: 6px 10px; }
+.art-card .downloads .btn {
+  font-size: .8rem;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.art-card .downloads .btn-size {
+  font-size: .72rem;
+  font-weight: 400;
+  opacity: .82;
+}
+.art-card .downloads .btn-size:empty { display: none; }
 .art-card .downloads .btn.alt {
   background: transparent;
   color: var(--accent);

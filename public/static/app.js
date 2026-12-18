@@ -71,6 +71,27 @@
     return el("span", { "aria-hidden": "true" }, "♪");
   }
 
+  function formatBytes(bytes) {
+    if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
+      return "";
+    }
+    if (bytes < 1024) return `${bytes} B`;
+    const kb = bytes / 1024;
+    if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+    const mb = kb / 1024;
+    if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+    const gb = mb / 1024;
+    return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
+  }
+
+  function sizeTitle(s) {
+    const sizeText = formatBytes(s.bytes);
+    return sizeText ? `Download ${s.label} (${sizeText})` : `Download ${s.label}`;
+  }
+
+  const SEARCH_CACHE_MAX = 50;
+  const searchCache = new Map();
+
   function updatePager() {
     const pages = Math.max(1, Math.ceil(state.count / PAGE_SIZE));
     const page = Math.min(pages, Math.floor(state.offset / PAGE_SIZE) + 1);
@@ -92,6 +113,22 @@
     if (state.album) params.set("album", state.album);
     if (state.artist) params.set("artist", state.artist);
 
+    const cacheKey = params.toString();
+    const cached = searchCache.get(cacheKey);
+    if (cached) {
+      const releases = cached.releases || [];
+      state.offset = offset;
+      state.count = cached.count || 0;
+      state.atEnd =
+        state.offset + PAGE_SIZE >= state.count ||
+        releases.length < PAGE_SIZE;
+      showView("results");
+      renderResults(releases);
+      setStatus("");
+      updatePager();
+      return;
+    }
+
     state.searching = true;
     els.searchBtn.disabled = true;
     els.prev.disabled = true;
@@ -100,6 +137,11 @@
     setStatus("Searching MusicBrainz…", { loading: true });
     try {
       const data = await getJSON(`/api/search?${params}`);
+      if (searchCache.size >= SEARCH_CACHE_MAX) {
+        searchCache.delete(searchCache.keys().next().value);
+      }
+      searchCache.set(cacheKey, data);
+
       const releases = data.releases || [];
       state.offset = offset;
       state.count = data.count || 0;
@@ -200,8 +242,8 @@
           class: "result",
           tabindex: "0",
           role: "button",
-          onclick: () => openRelease(r.id),
-          onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRelease(r.id); } },
+          onclick: () => openRelease(r),
+          onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRelease(r); } },
         },
         thumb,
         el(
@@ -223,7 +265,18 @@
   }
 
   // ---------- release / artwork ----------
-  async function openRelease(mbid) {
+  // Aborts outstanding fallback size lookups when leaving or re-rendering artwork view.
+  let imageSizesController = null;
+
+  async function openRelease(releaseOrId) {
+    if (imageSizesController) {
+      imageSizesController.abort();
+      imageSizesController = null;
+    }
+    const hasMeta =
+      releaseOrId && typeof releaseOrId === "object" && releaseOrId.id && releaseOrId.title;
+    const mbid = hasMeta ? releaseOrId.id : String(releaseOrId);
+
     showView("art");
     els.releaseInfo.replaceChildren();
     els.typeFilter.replaceChildren();
@@ -232,8 +285,9 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
 
     try {
-      const data = await getJSON(`/api/release/${encodeURIComponent(mbid)}`);
-      state.release = data.release;
+      const url = `/api/release/${encodeURIComponent(mbid)}${hasMeta ? "?meta=0" : ""}`;
+      const data = await getJSON(url);
+      state.release = hasMeta ? releaseOrId : data.release;
       state.images = data.images;
       state.filter = "All";
       renderRelease();
@@ -243,7 +297,49 @@
     }
   }
 
+  function fillMissingImageSizes(items) {
+    if (imageSizesController) {
+      imageSizesController.abort();
+      imageSizesController = null;
+    }
+    if (!items.length) return;
+
+    imageSizesController = new AbortController();
+    const { signal } = imageSizesController;
+    let nextIdx = 0;
+    const concurrency = Math.min(4, items.length);
+
+    async function worker() {
+      while (!signal.aborted && nextIdx < items.length) {
+        const { sizeObj, sizeEl, link } = items[nextIdx++];
+        try {
+          const res = await fetch(
+            `/api/image-size?${new URLSearchParams({ url: sizeObj.url })}`,
+            { headers: { Accept: "application/json" }, signal }
+          );
+          let data;
+          try { data = await res.json(); } catch (_) { data = {}; }
+          sizeObj._sizeChecked = true;
+          if (res.ok && typeof data.bytes === "number") {
+            sizeObj.bytes = data.bytes;
+            sizeEl.textContent = formatBytes(data.bytes);
+            link.title = sizeTitle(sizeObj);
+          }
+        } catch (err) {
+          if (err.name === "AbortError") return;
+          sizeObj._sizeChecked = true;
+        }
+      }
+    }
+
+    for (let i = 0; i < concurrency; i++) worker();
+  }
+
   function renderRelease() {
+    if (imageSizesController) {
+      imageSizesController.abort();
+      imageSizesController = null;
+    }
     const r = state.release;
     const sub = [r.date, r.country, ...(r.formats || [])].filter(Boolean).join(" · ");
     els.releaseInfo.replaceChildren(
@@ -280,21 +376,33 @@
     const visible = state.filter === "All"
       ? state.images
       : state.images.filter((i) => i.types.includes(state.filter));
-    els.artGrid.replaceChildren(...visible.map(renderArtCard));
+    const missingSizes = [];
+    els.artGrid.replaceChildren(...visible.map((img) => renderArtCard(img, missingSizes)));
+    fillMissingImageSizes(missingSizes);
   }
 
-  function renderArtCard(img) {
+  function renderArtCard(img, missingSizes) {
     const r = state.release;
     const typeLabel = img.types.join("+");
     const baseName = [r.artist, r.title, typeLabel, img.id].filter(Boolean).join(" - ");
 
     const downloads = img.sizes.map((s) => {
       const params = new URLSearchParams({ url: s.url, name: `${baseName} - ${s.label}` });
-      return el("a", {
-        class: "btn" + (s.key === "original" ? "" : " alt"),
-        href: `/api/download?${params}`,
-        title: `Download ${s.label}`,
-      }, s.label);
+      const sizeEl = el("span", { class: "btn-size" }, formatBytes(s.bytes));
+      const link = el(
+        "a",
+        {
+          class: "btn" + (s.key === "original" ? "" : " alt"),
+          href: `/api/download?${params}`,
+          title: sizeTitle(s),
+        },
+        el("span", { class: "btn-label" }, s.label),
+        sizeEl
+      );
+      if ((s.bytes === null || s.bytes === undefined) && !s._sizeChecked && missingSizes) {
+        missingSizes.push({ sizeObj: s, sizeEl, link });
+      }
+      return link;
     });
 
     return el(
@@ -344,5 +452,12 @@
     if (state.searching || state.atEnd || state.offset + PAGE_SIZE >= state.count) return;
     search(state.offset + PAGE_SIZE);
   });
-  els.back.addEventListener("click", () => { setStatus(""); showView("results"); });
+  els.back.addEventListener("click", () => {
+    if (imageSizesController) {
+      imageSizesController.abort();
+      imageSizesController = null;
+    }
+    setStatus("");
+    showView("results");
+  });
 })();

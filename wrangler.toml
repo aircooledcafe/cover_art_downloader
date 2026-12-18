@@ -10,4 +10,4 @@ binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
 [vars]
-COVER_ART_USER_AGENT = "CoverArtDownloader/1.0 ( https://github.com/aircooledcafe/cover_art_downloader )"
+COVER_ART_USER_AGENT = "CoverArtDownloader/1.0 ( coverart@techben.dev )"

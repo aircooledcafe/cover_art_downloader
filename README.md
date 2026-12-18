@@ -19,7 +19,17 @@ python app.py
 
 Then open http://127.0.0.1:5001.
 
-Set `PORT` to use a different port. MusicBrainz asks clients to send a User-Agent that identifies them, so set `COVER_ART_USER_AGENT` to something like `MyCoverApp/1.0 ( you@example.com )`.
+Set `PORT` to use a different port, `COVER_ART_USER_AGENT` to identify your client (e.g. `MyCoverApp/1.0 ( you@example.com )`), and optionally `MUSICBRAINZ_API` to point at a custom MusicBrainz mirror or proxy (defaults to `https://musicbrainz.org/ws/2`).
+
+### Running with Gunicorn
+
+For self-hosting with Gunicorn, a preconfigured [`gunicorn.conf.py`](gunicorn.conf.py) runs a single multithreaded worker (`workers = 1`, `worker_class = "gthread"`, `threads = 8`, `timeout = 60`) so the MusicBrainz rate-limit lock and in-memory caches are shared across concurrent requests:
+
+```bash
+gunicorn -c gunicorn.conf.py app:app
+```
+
+Gunicorn defaults to `0.0.0.0:8080` (override with `PORT`). On macOS, prefix with `NO_PROXY=*` (`NO_PROXY=* gunicorn -c gunicorn.conf.py app:app`) to avoid system-proxy fork safety issues.
 
 ## Deploying to Cloudflare Workers (via GitHub)
 
@@ -39,7 +49,8 @@ The project includes a native Cloudflare Python Worker ([`src/entry.py`](src/ent
 |---|---|
 | `GET /api/search?album=&artist=&q=&limit=&offset=` | Search MusicBrainz releases |
 | `GET /api/release/<mbid>/art-types` | Which artwork types a release has, with counts (used by the results list) |
-| `GET /api/release/<mbid>` | Release details plus the available artwork and sizes |
+| `GET /api/release/<mbid>` | Release details plus the available artwork and sizes (pass `?meta=0` to skip the MusicBrainz metadata lookup) |
+| `GET /api/image-size?url=` | Returns `Content-Length` bytes for an allowed Cover Art Archive / archive.org image URL |
 | `GET /api/download?url=&name=` | Fetches an image through the app with a readable filename (only allows Cover Art Archive and archive.org hosts) |
 
-MusicBrainz requests are limited to 1 per second, as MusicBrainz requires.
+MusicBrainz requests are serialized and throttled to stay within MusicBrainz's 1 request/second guideline.
