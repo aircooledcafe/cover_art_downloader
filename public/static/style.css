@@ -257,6 +257,7 @@ button.secondary:disabled:hover { background: transparent; }
   font-weight: 600;
 }
 .art-count { font-weight: 400; margin-left: 3px; opacity: .8; }
+.art-size { font-weight: 400; margin-left: 4px; opacity: .82; }
 .art-none { color: var(--muted); font-style: italic; }
 .spinner.small { width: 10px; height: 10px; border-width: 2px; margin-right: 4px; }
 

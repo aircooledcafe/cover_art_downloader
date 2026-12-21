@@ -180,10 +180,18 @@
       }
       row.replaceChildren(
         el("span", { class: "art-label" }, `${data.image_count} image${data.image_count === 1 ? "" : "s"}:`),
-        ...data.types.map((t) =>
-          el("span", { class: "art-tag", title: `${t.count} ${t.type} image${t.count === 1 ? "" : "s"}` },
-            t.type, t.count > 1 ? el("span", { class: "art-count" }, `×${t.count}`) : null)
-        )
+        ...data.types.map((t) => {
+          const maxSize = formatBytes(t.max_bytes);
+          let title = `${t.count} ${t.type} image${t.count === 1 ? "" : "s"}`;
+          if (maxSize) title += ` (${t.count > 1 ? "max " : ""}${maxSize})`;
+          return el(
+            "span",
+            { class: "art-tag", title },
+            t.type,
+            t.count > 1 ? el("span", { class: "art-count" }, `×${t.count}`) : null,
+            maxSize ? el("span", { class: "art-size" }, t.count > 1 ? `· ${maxSize}` : maxSize) : null
+          );
+        })
       );
     } catch (err) {
       if (err.name === "AbortError") return;
@@ -216,6 +224,8 @@
         );
       }
     };
+
+    const queue = [];
 
     for (const r of releases) {
       const thumb = el("div", { class: "thumb" });
@@ -258,8 +268,21 @@
         r.score != null ? el("span", { class: "score", title: "Search relevance" }, `${r.score}%`) : null
       );
       els.results.append(item);
-      loadArtTypes(r.id, item, artRow, handleSettled);
+      queue.push({ mbid: r.id, item, row: artRow });
     }
+
+    const signal = artTypesController.signal;
+    let nextIdx = 0;
+    const concurrency = Math.min(6, queue.length);
+
+    async function artTypesWorker() {
+      while (!signal.aborted && nextIdx < queue.length) {
+        const entry = queue[nextIdx++];
+        await loadArtTypes(entry.mbid, entry.item, entry.row, handleSettled);
+      }
+    }
+
+    for (let i = 0; i < concurrency; i++) artTypesWorker();
 
     updatePager();
   }

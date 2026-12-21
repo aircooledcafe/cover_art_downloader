@@ -354,14 +354,48 @@ ART_TYPE_ORDER = [
 ]
 
 
-def _summarise_types(payload: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _collect_ia_file_sizes(mbid: str, payload: Dict[str, Any]) -> Dict[Tuple[str, str], int]:
+    file_sizes: Dict[Tuple[str, str], int] = {}
+    for bucket in _extract_bucket_mbids(mbid, payload)[:3]:
+        file_sizes.update(_fetch_ia_file_sizes(bucket))
+    return file_sizes
+
+
+def _summarise_types(
+    payload: Optional[Dict[str, Any]],
+    file_sizes: Optional[Dict[Tuple[str, str], int]] = None,
+) -> List[Dict[str, Any]]:
     counts: Dict[str, int] = {}
+    max_sizes: Dict[str, int] = {}
     for img in (payload or {}).get("images", []):
+        img_max: Optional[int] = None
+        if file_sizes:
+            img_id = str(img.get("id", ""))
+            thumbs = img.get("thumbnails") or {}
+            size_keys: List[str] = []
+            if img.get("image"):
+                size_keys.append("original")
+            for key in ("250", "500", "1200"):
+                url = thumbs.get(key) or thumbs.get(
+                    {"250": "small", "500": "large"}.get(key, "")
+                )
+                if url:
+                    size_keys.append(key)
+            for key in size_keys:
+                size = file_sizes.get((img_id, key))
+                if size is not None and (img_max is None or size > img_max):
+                    img_max = size
+
         for t in img.get("types") or ["Unknown"]:
             counts[t] = counts.get(t, 0) + 1
+            if img_max is not None and (t not in max_sizes or img_max > max_sizes[t]):
+                max_sizes[t] = img_max
+
     rank = {t: i for i, t in enumerate(ART_TYPE_ORDER)}
     ordered = sorted(counts, key=lambda t: (rank.get(t, len(rank)), t))
-    return [{"type": t, "count": counts[t]} for t in ordered]
+    return [
+        {"type": t, "count": counts[t], "max_bytes": max_sizes.get(t)} for t in ordered
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -441,15 +475,19 @@ def api_art_types(mbid: str):
     except CoverArtError as exc:
         return _error(str(exc), 502)
 
-    types = _summarise_types(payload)
-    return jsonify(
+    has_art = bool(payload and payload.get("images"))
+    file_sizes = _collect_ia_file_sizes(mbid, payload) if has_art else {}
+    types = _summarise_types(payload, file_sizes)
+    out = jsonify(
         {
             "id": mbid,
-            "has_art": bool(payload and payload.get("images")),
+            "has_art": has_art,
             "image_count": len((payload or {}).get("images", [])),
             "types": types,
         }
     )
+    out.headers["Cache-Control"] = "public, max-age=3600"
+    return out
 
 
 @app.route("/api/release/<mbid>")
@@ -485,9 +523,7 @@ def api_release(mbid: str):
     if payload is None:
         return jsonify({"release": release, "images": [], "caa_url": None})
 
-    file_sizes: Dict[Tuple[str, str], int] = {}
-    for bucket in _extract_bucket_mbids(mbid, payload)[:3]:
-        file_sizes.update(_fetch_ia_file_sizes(bucket))
+    file_sizes = _collect_ia_file_sizes(mbid, payload)
 
     images = []
     for img in payload.get("images", []):
