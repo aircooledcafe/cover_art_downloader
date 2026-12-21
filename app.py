@@ -366,36 +366,67 @@ def _summarise_types(
     file_sizes: Optional[Dict[Tuple[str, str], int]] = None,
 ) -> List[Dict[str, Any]]:
     counts: Dict[str, int] = {}
-    max_sizes: Dict[str, int] = {}
+    best_by_type: Dict[str, Dict[str, Any]] = {}
     for img in (payload or {}).get("images", []):
-        img_max: Optional[int] = None
-        if file_sizes:
-            img_id = str(img.get("id", ""))
-            thumbs = img.get("thumbnails") or {}
-            size_keys: List[str] = []
-            if img.get("image"):
-                size_keys.append("original")
-            for key in ("250", "500", "1200"):
-                url = thumbs.get(key) or thumbs.get(
-                    {"250": "small", "500": "large"}.get(key, "")
-                )
-                if url:
-                    size_keys.append(key)
-            for key in size_keys:
-                size = file_sizes.get((img_id, key))
-                if size is not None and (img_max is None or size > img_max):
-                    img_max = size
+        thumbs = img.get("thumbnails") or {}
+        variants: List[Tuple[str, str, str]] = []
+        if img.get("image"):
+            variants.append(("original", "Original", img["image"]))
+        for key, label in (("1200", "1200px"), ("500", "500px"), ("250", "250px")):
+            url = thumbs.get(key) or thumbs.get(
+                {"250": "small", "500": "large"}.get(key, "")
+            )
+            if url:
+                variants.append((key, label, url))
+
+        img_id = str(img.get("id", ""))
+        download_id = str(img["id"]) if img.get("id") is not None else None
+        best_key: Optional[str] = None
+        best_label: Optional[str] = None
+        best_url: Optional[str] = None
+        best_bytes: Optional[int] = None
+        if variants:
+            best_key, best_label, best_url = variants[0]
+            if file_sizes:
+                best_bytes = file_sizes.get((img_id, best_key))
 
         for t in img.get("types") or ["Unknown"]:
             counts[t] = counts.get(t, 0) + 1
-            if img_max is not None and (t not in max_sizes or img_max > max_sizes[t]):
-                max_sizes[t] = img_max
+            if variants:
+                size_rank = best_bytes if best_bytes is not None else -1
+                flag_rank = (
+                    1
+                    if (t == "Front" and img.get("front"))
+                    or (t == "Back" and img.get("back"))
+                    else 0
+                )
+                rank_tuple = (size_rank, flag_rank)
+                current = best_by_type.get(t)
+                if current is None or rank_tuple > current["rank"]:
+                    best_by_type[t] = {
+                        "rank": rank_tuple,
+                        "max_bytes": best_bytes,
+                        "download_url": best_url,
+                        "download_id": download_id,
+                        "download_label": best_label,
+                    }
 
     rank = {t: i for i, t in enumerate(ART_TYPE_ORDER)}
     ordered = sorted(counts, key=lambda t: (rank.get(t, len(rank)), t))
-    return [
-        {"type": t, "count": counts[t], "max_bytes": max_sizes.get(t)} for t in ordered
-    ]
+    result: List[Dict[str, Any]] = []
+    for t in ordered:
+        best = best_by_type.get(t) or {}
+        result.append(
+            {
+                "type": t,
+                "count": counts[t],
+                "max_bytes": best.get("max_bytes"),
+                "download_url": best.get("download_url"),
+                "download_id": best.get("download_id"),
+                "download_label": best.get("download_label"),
+            }
+        )
+    return result
 
 
 # --------------------------------------------------------------------------- #

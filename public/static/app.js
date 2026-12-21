@@ -163,8 +163,9 @@
   // Aborts outstanding art-type lookups when the results list is replaced.
   let artTypesController = null;
 
-  async function loadArtTypes(mbid, item, row, onSettled) {
+  async function loadArtTypes(release, item, row, onSettled) {
     const signal = artTypesController.signal;
+    const mbid = release.id;
     try {
       const res = await fetch(`/api/release/${encodeURIComponent(mbid)}/art-types`, {
         headers: { Accept: "application/json" },
@@ -182,15 +183,35 @@
         el("span", { class: "art-label" }, `${data.image_count} image${data.image_count === 1 ? "" : "s"}:`),
         ...data.types.map((t) => {
           const maxSize = formatBytes(t.max_bytes);
-          let title = `${t.count} ${t.type} image${t.count === 1 ? "" : "s"}`;
-          if (maxSize) title += ` (${t.count > 1 ? "max " : ""}${maxSize})`;
-          return el(
-            "span",
-            { class: "art-tag", title },
+          const children = [
             t.type,
             t.count > 1 ? el("span", { class: "art-count" }, `×${t.count}`) : null,
-            maxSize ? el("span", { class: "art-size" }, t.count > 1 ? `· ${maxSize}` : maxSize) : null
-          );
+            maxSize ? el("span", { class: "art-size" }, t.count > 1 ? `· ${maxSize}` : maxSize) : null,
+          ];
+          if (t.download_url) {
+            const name = [release.artist, release.title, t.type, t.download_id, t.download_label]
+              .filter(Boolean)
+              .join(" - ");
+            const params = new URLSearchParams({ url: t.download_url, name });
+            const details = [t.download_label, maxSize].filter(Boolean).join(", ");
+            const title = `Download ${t.count > 1 ? "largest " : ""}${t.type}${details ? ` (${details})` : ""}`;
+            return el(
+              "a",
+              {
+                class: "art-tag",
+                href: `/api/download?${params}`,
+                title,
+                onclick: (e) => e.stopPropagation(),
+                onkeydown: (e) => {
+                  if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+                },
+              },
+              ...children
+            );
+          }
+          let title = `${t.count} ${t.type} image${t.count === 1 ? "" : "s"}`;
+          if (maxSize) title += ` (${t.count > 1 ? "max " : ""}${maxSize})`;
+          return el("span", { class: "art-tag", title }, ...children);
         })
       );
     } catch (err) {
@@ -252,8 +273,14 @@
           class: "result",
           tabindex: "0",
           role: "button",
-          onclick: () => openRelease(r),
-          onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRelease(r); } },
+          onclick: (e) => {
+            if (e.target.closest("a.art-tag")) return;
+            openRelease(r);
+          },
+          onkeydown: (e) => {
+            if (e.target.closest("a.art-tag")) return;
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRelease(r); }
+          },
         },
         thumb,
         el(
@@ -268,7 +295,7 @@
         r.score != null ? el("span", { class: "score", title: "Search relevance" }, `${r.score}%`) : null
       );
       els.results.append(item);
-      queue.push({ mbid: r.id, item, row: artRow });
+      queue.push({ release: r, item, row: artRow });
     }
 
     const signal = artTypesController.signal;
@@ -278,7 +305,7 @@
     async function artTypesWorker() {
       while (!signal.aborted && nextIdx < queue.length) {
         const entry = queue[nextIdx++];
-        await loadArtTypes(entry.mbid, entry.item, entry.row, handleSettled);
+        await loadArtTypes(entry.release, entry.item, entry.row, handleSettled);
       }
     }
 

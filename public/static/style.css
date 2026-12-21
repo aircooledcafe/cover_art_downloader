@@ -258,6 +258,18 @@ button.secondary:disabled:hover { background: transparent; }
 }
 .art-count { font-weight: 400; margin-left: 3px; opacity: .8; }
 .art-size { font-weight: 400; margin-left: 4px; opacity: .82; }
+a.art-tag {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: baseline;
+  transition: background .15s, color .15s;
+}
+a.art-tag:hover,
+a.art-tag:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+  outline: none;
+}
 .art-none { color: var(--muted); font-style: italic; }
 .spinner.small { width: 10px; height: 10px; border-width: 2px; margin-right: 4px; }
 
@@ -507,6 +519,11 @@ button.secondary:disabled:hover { background: transparent; }
 /* Tags / chips */
 [data-theme="cyberpunk"] .tag { background: transparent; border: 1px solid var(--border); color: var(--muted); }
 [data-theme="cyberpunk"] .art-tag { box-shadow: 0 0 6px rgba(57, 255, 106, .25); }
+[data-theme="cyberpunk"] a.art-tag:hover,
+[data-theme="cyberpunk"] a.art-tag:focus-visible {
+  text-shadow: none;
+  box-shadow: 0 0 12px rgba(57, 255, 106, .45);
+}
 [data-theme="cyberpunk"] .chip:not(.active) { background: transparent; border-color: var(--border); color: var(--text); }
 [data-theme="cyberpunk"] .chip:not(.active):hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); text-shadow: none; }
 [data-theme="cyberpunk"] .chip.active { text-shadow: none; }
