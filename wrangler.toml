@@ -11,3 +11,22 @@ run_worker_first = ["/api/*"]
 
 [vars]
 COVER_ART_USER_AGENT = "CoverArtDownloader/1.0 ( coverart@techben.dev )"
+
+[observability]
+enabled = false
+head_sampling_rate = 1
+redact_query_string = false
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
+
+[observability.issues]
+enabled = true
